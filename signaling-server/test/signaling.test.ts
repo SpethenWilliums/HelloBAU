@@ -262,6 +262,82 @@ describe("MatchmakingState (unit)", () => {
     assert.equal(state.resolveRelayTarget("a", roomId), null);
     assert.equal(state.resolveRelayTarget("b", roomId), null);
   });
+
+  it("avoids immediate last-partner re-match during cooldown and falls back once expired", () => {
+    let clock = 1_000;
+    const state = new MatchmakingState({
+      lastPartnerCooldownMs: 10_000,
+      now: () => clock,
+    });
+    state.connect("a");
+    state.connect("b");
+
+    // Initial match between a and b.
+    assert.equal(state.findPartner("a").type, "queued");
+    assert.equal(state.findPartner("b").type, "matched");
+
+    // a switches away from b -> enters queue; b also re-enters queue immediately.
+    const nextA = state.nextPartner("a");
+    assert.equal(nextA.matchResult.type, "queued");
+
+    const retryB = state.findPartner("b");
+    assert.equal(retryB.type, "queued");
+    if (retryB.type === "queued") {
+      assert.equal(retryB.retryAfterMs, 10_000);
+    }
+    assert.equal(state.queueSize, 2);
+
+    // If a 3rd user arrives during cooldown, they match immediately (no waiting).
+    state.connect("c");
+    const matchC = state.findPartner("c");
+    assert.equal(matchC.type, "matched");
+    assert.equal(state.queueSize, 1);
+
+    // Separate check: with only 2 users online, expiry fallback pairs them cleanly.
+    const soloState = new MatchmakingState({
+      lastPartnerCooldownMs: 10_000,
+      now: () => clock,
+    });
+    soloState.connect("x");
+    soloState.connect("y");
+    assert.equal(soloState.findPartner("x").type, "queued");
+    assert.equal(soloState.findPartner("y").type, "matched");
+    assert.equal(soloState.nextPartner("x").matchResult.type, "queued");
+    assert.equal(soloState.findPartner("y").type, "queued");
+
+    clock += 10_001;
+    const expiryMatch = soloState.retryQueuedMatch("y");
+    assert.equal(expiryMatch.type, "matched");
+    if (expiryMatch.type === "matched") {
+      assert.equal(expiryMatch.initiatorId, "y");
+      assert.equal(expiryMatch.responderId, "x");
+    }
+  });
+
+  it("picks randomly from the oldest priority pool without exceeding pool size", () => {
+    const state = new MatchmakingState({
+      randomPoolSize: 2,
+      random: () => 0.99, // selects last element of the 2-item priority pool
+    });
+    state.connect("u1");
+    state.connect("u2");
+    state.connect("u3");
+    state.connect("joiner");
+
+    // Inject 3 waiting peers directly to simulate a busy queue.
+    const queue = (state as unknown as { waitingQueue: Set<string> }).waitingQueue;
+    queue.add("u1");
+    queue.add("u2");
+    queue.add("u3");
+
+    const match = state.findPartner("joiner");
+    assert.equal(match.type, "matched");
+    if (match.type === "matched") {
+      // Pool is [u1, u2] (oldest 2); random=0.99 selects u2, leaving u1 and u3 queued.
+      assert.equal(match.responderId, "u2");
+    }
+    assert.equal(state.queueSize, 2);
+  });
 });
 
 describe("Signaling server (integration)", () => {

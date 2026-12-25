@@ -46,7 +46,26 @@ export function createSignalingServer(
 ): SignalingServerInstance {
   const allowedOrigins = new Set(config.corsOrigins);
   const state = new MatchmakingState();
+  const cooldownTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const httpServer = createServer(handleHttpRequest);
+
+  const clearCooldownTimer = (socketId: string): void => {
+    const timer = cooldownTimers.get(socketId);
+    if (timer) {
+      clearTimeout(timer);
+      cooldownTimers.delete(socketId);
+    }
+  };
+
+  const scheduleCooldownRetry = (socketId: string, delayMs: number): void => {
+    clearCooldownTimer(socketId);
+    const timer = setTimeout(() => {
+      cooldownTimers.delete(socketId);
+      const retryResult = state.retryQueuedMatch(socketId);
+      emitMatchResult(socketId, retryResult);
+    }, Math.max(50, delayMs + 25));
+    cooldownTimers.set(socketId, timer);
+  };
 
   const io = new SocketIOServer<ClientToServerEvents, ServerToClientEvents>(
     httpServer,
@@ -79,6 +98,8 @@ export function createSignalingServer(
   const emitMatchResult = (socketId: string, result: FindPartnerResult): void => {
     switch (result.type) {
       case "matched": {
+        clearCooldownTimer(result.initiatorId);
+        clearCooldownTimer(result.responderId);
         io.to(result.initiatorId).emit("matched", result.initiatorPayload);
         io.to(result.responderId).emit("matched", result.responderPayload);
         break;
@@ -86,9 +107,15 @@ export function createSignalingServer(
       case "queued":
       case "already_queued": {
         io.to(socketId).emit("queue_joined", { position: result.position });
+        if (result.retryAfterMs !== undefined) {
+          scheduleCooldownRetry(socketId, result.retryAfterMs);
+        } else {
+          clearCooldownTimer(socketId);
+        }
         break;
       }
       case "already_in_room": {
+        clearCooldownTimer(socketId);
         io.to(socketId).emit("signaling_error", {
           code: "ALREADY_IN_ROOM",
           message: "Already in an active call. Leave or switch partners first.",
@@ -110,12 +137,14 @@ export function createSignalingServer(
     });
 
     socket.on("leave_queue", () => {
+      clearCooldownTimer(socket.id);
       if (state.leaveQueue(socket.id)) {
         socket.emit("queue_left");
       }
     });
 
     socket.on("hang_up", () => {
+      clearCooldownTimer(socket.id);
       const { leftQueue, leftRoom } = state.leaveCall(socket.id);
       if (leftQueue) {
         socket.emit("queue_left");
@@ -215,6 +244,7 @@ export function createSignalingServer(
     });
 
     socket.on("disconnect", () => {
+      clearCooldownTimer(socket.id);
       const { leftRoom } = state.disconnect(socket.id);
       if (leftRoom) {
         io.to(leftRoom.partnerId).emit("partner_left", {
@@ -227,6 +257,10 @@ export function createSignalingServer(
   });
 
   const close = async (): Promise<void> => {
+    for (const timer of cooldownTimers.values()) {
+      clearTimeout(timer);
+    }
+    cooldownTimers.clear();
     await new Promise<void>((resolve, reject) => {
       io.close((err) => {
         if (err) {
