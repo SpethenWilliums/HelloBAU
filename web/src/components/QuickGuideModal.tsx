@@ -1,6 +1,13 @@
 "use client";
 
-import { Headphones, Network, PhoneCall, ShieldCheck, X } from "lucide-react";
+import {
+  Headphones,
+  HeartHandshake,
+  Network,
+  PhoneCall,
+  ShieldCheck,
+  X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
 interface QuickGuideModalProps {
@@ -54,6 +61,17 @@ const GUIDE_ITEMS = [
     titleEn: "Technical transparency (IP address)",
     bodyEn:
       "Audio streams directly between peers via WebRTC with DTLS-SRTP encryption. When no TURN relay server is configured, your IP address may be exposed to your call partner during the direct peer-to-peer connection.",
+  },
+  {
+    key: "responsibility",
+    icon: HeartHandshake,
+    accent: "text-rose-300 bg-rose-500/12 border-rose-400/25",
+    titleBn: "সদ্ব্যবহার ও ব্যক্তিগত দায়িত্ব",
+    bodyBn:
+      "এই অ্যাপটি অপরিচিত মানুষের সাথে বন্ধুত্বপূর্ণভাবে ও সম্মানের সাথে কথা বলার জন্য তৈরি করা হয়েছে। এটি ব্যবহার করে কেউ কোনো অপরাধ, হয়রানি বা খারাপ কাজ করলে তার সম্পূর্ণ দায় সেই ব্যক্তিকেই নিতে হবে।",
+    titleEn: "Friendly use & personal responsibility",
+    bodyEn:
+      "This app is built for talking with random people in a friendly and respectful way. Anyone who uses it for any crime, harassment, or harmful activity is solely responsible for their own actions.",
   },
 ] as const;
 
