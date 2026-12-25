@@ -1,0 +1,120 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-obsidian: #080b10;
+  --color-surface: #0f151e;
+  --color-surface-elevated: #141c27;
+  --font-sans: "Inter", "Noto Sans Bengali", "Hind Siliguri", "Nirmala UI",
+    "Kohinoor Bangla", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+}
+
+:root {
+  color-scheme: dark;
+  background-color: #080b10;
+  color: #f1f5f9;
+}
+
+html,
+body {
+  background-color: #080b10;
+  color: #f1f5f9;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Subtle voice-wave animation for live audio indicator & in-call orb */
+@keyframes voice-bar {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes radar-ring {
+  0% {
+    transform: scale(0.82);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.62);
+    opacity: 0;
+  }
+}
+
+@keyframes calm-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+.animate-voice-bar-1 {
+  animation: voice-bar 0.9s ease-in-out infinite;
+}
+
+.animate-voice-bar-2 {
+  animation: voice-bar 0.9s ease-in-out 0.18s infinite;
+}
+
+.animate-voice-bar-3 {
+  animation: voice-bar 0.9s ease-in-out 0.36s infinite;
+}
+
+.animate-voice-bar-4 {
+  animation: voice-bar 0.9s ease-in-out 0.12s infinite;
+}
+
+.animate-radar-1 {
+  animation: radar-ring 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.animate-radar-2 {
+  animation: radar-ring 2.6s cubic-bezier(0.22, 1, 0.36, 1) 1.3s infinite;
+}
+
+.animate-calm-breathe {
+  animation: calm-breathe 3.4s ease-in-out infinite;
+}
+
+/* Respect reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  .animate-voice-bar-1,
+  .animate-voice-bar-2,
+  .animate-voice-bar-3,
+  .animate-voice-bar-4,
+  .animate-radar-1,
+  .animate-radar-2,
+  .animate-calm-breathe {
+    animation: none;
+  }
+}
+
+/* Safe-area padding helper for notched mobile viewports in portrait & landscape */
+.safe-viewport {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+  padding-right: max(1rem, env(safe-area-inset-right));
+  padding-bottom: max(0.875rem, env(safe-area-inset-bottom));
+  padding-left: max(1rem, env(safe-area-inset-left));
+}
+
+/* Subtle ambient background glow without harsh gradients */
+.bg-ambient {
+  background-color: #080b10;
+  background-image:
+    radial-gradient(ellipse 65% 48% at 50% -10%, rgba(16, 185, 129, 0.1), transparent 72%),
+    radial-gradient(ellipse 48% 36% at 80% 105%, rgba(56, 189, 248, 0.05), transparent 70%);
+}
