@@ -263,14 +263,19 @@ describe("MatchmakingState (unit)", () => {
     assert.equal(state.resolveRelayTarget("b", roomId), null);
   });
 
-  it("avoids immediate last-partner re-match during cooldown and falls back once expired", () => {
+  it("avoids immediate last-partner re-match when >= 5 online and falls back once expired", () => {
     let clock = 1_000;
     const state = new MatchmakingState({
       lastPartnerCooldownMs: 10_000,
+      cooldownMinOnlineUsers: 5,
       now: () => clock,
     });
+    // 5 users online -> cooldown enforcement is active.
     state.connect("a");
     state.connect("b");
+    state.connect("c");
+    state.connect("d");
+    state.connect("e");
 
     // Initial match between a and b.
     assert.equal(state.findPartner("a").type, "queued");
@@ -288,14 +293,14 @@ describe("MatchmakingState (unit)", () => {
     assert.equal(state.queueSize, 2);
 
     // If a 3rd user arrives during cooldown, they match immediately (no waiting).
-    state.connect("c");
     const matchC = state.findPartner("c");
     assert.equal(matchC.type, "matched");
     assert.equal(state.queueSize, 1);
 
-    // Separate check: with only 2 users online, expiry fallback pairs them cleanly.
+    // Separate check: expiry fallback pairs them cleanly once cooldown passes.
     const soloState = new MatchmakingState({
       lastPartnerCooldownMs: 10_000,
+      cooldownMinOnlineUsers: 2,
       now: () => clock,
     });
     soloState.connect("x");
@@ -312,6 +317,35 @@ describe("MatchmakingState (unit)", () => {
       assert.equal(expiryMatch.initiatorId, "y");
       assert.equal(expiryMatch.responderId, "x");
     }
+  });
+
+  it("pairs immediately with zero idle wait when 4 or fewer users are online", () => {
+    const state = new MatchmakingState({
+      lastPartnerCooldownMs: 10_000,
+      cooldownMinOnlineUsers: 5,
+    });
+    state.connect("a");
+    state.connect("b");
+    state.connect("c");
+    state.connect("d");
+
+    // Two active calls: a-b and c-d.
+    assert.equal(state.findPartner("a").type, "queued");
+    assert.equal(state.findPartner("b").type, "matched");
+    assert.equal(state.findPartner("c").type, "queued");
+    assert.equal(state.findPartner("d").type, "matched");
+
+    // a switches (waits) and b taps Find New while c-d are still busy.
+    // Because only 4 users are online, a & b pair immediately with zero idle delay.
+    assert.equal(state.nextPartner("a").matchResult.type, "queued");
+    const immediateFallback = state.findPartner("b");
+    assert.equal(immediateFallback.type, "matched");
+    assert.equal(state.queueSize, 0);
+    assert.equal(state.activeRoomCount, 2);
+
+    // If a fresh peer IS waiting (e.g., c also freed up), fresh peer wins over last partner.
+    assert.equal(state.nextPartner("c").matchResult.type, "queued");
+    assert.equal(state.nextPartner("a").matchResult.type, "matched");
   });
 
   it("picks randomly from the oldest priority pool without exceeding pool size", () => {

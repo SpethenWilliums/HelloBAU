@@ -27,6 +27,13 @@ export interface MatchmakingOptions {
    * (preserves FIFO priority while avoiding predictable back-to-back pairings).
    */
   readonly randomPoolSize?: number;
+  /**
+   * Minimum online user count required before enforcing last-partner cooldown
+   * delays when no fresh candidate is waiting. When fewer users are online
+   * (e.g., 2–4 users), pairs fall back immediately so nobody sits idle
+   * unnecessarily (aside from the unavoidable 1 waiter on odd counts).
+   */
+  readonly cooldownMinOnlineUsers?: number;
   /** Clock function (injectable for unit tests). */
   readonly now?: () => number;
   /** RNG returning [0, 1) (injectable for unit tests). */
@@ -66,6 +73,7 @@ export interface NextPartnerResult {
 
 const DEFAULT_LAST_PARTNER_COOLDOWN_MS = 10_000;
 const DEFAULT_RANDOM_POOL_SIZE = 5;
+const DEFAULT_COOLDOWN_MIN_ONLINE_USERS = 5;
 
 /**
  * Strictly in-memory matchmaking queue and active room registry.
@@ -93,6 +101,7 @@ export class MatchmakingState {
 
   private readonly lastPartnerCooldownMs: number;
   private readonly randomPoolSize: number;
+  private readonly cooldownMinOnlineUsers: number;
   private readonly now: () => number;
   private readonly random: () => number;
 
@@ -102,6 +111,10 @@ export class MatchmakingState {
     this.randomPoolSize = Math.max(
       1,
       options.randomPoolSize ?? DEFAULT_RANDOM_POOL_SIZE,
+    );
+    this.cooldownMinOnlineUsers = Math.max(
+      2,
+      options.cooldownMinOnlineUsers ?? DEFAULT_COOLDOWN_MIN_ONLINE_USERS,
     );
     this.now = options.now ?? (() => Date.now());
     this.random = options.random ?? (() => Math.random());
@@ -308,6 +321,7 @@ export class MatchmakingState {
   private tryPairFromQueue(socketId: string): FindPartnerResult | null {
     const nowMs = this.now();
     const freshCandidates: string[] = [];
+    const cooldownCandidates: string[] = [];
     const staleIds: string[] = [];
 
     for (const candidateId of this.waitingQueue) {
@@ -321,6 +335,7 @@ export class MatchmakingState {
       }
 
       if (this.getCooldownRemainingMs(socketId, candidateId, nowMs) > 0) {
+        cooldownCandidates.push(candidateId);
         continue;
       }
 
@@ -334,16 +349,26 @@ export class MatchmakingState {
       this.waitingQueue.delete(staleId);
     }
 
-    if (freshCandidates.length === 0) {
+    // Prefer fresh (non-cooldown) partners whenever any exist.
+    // When traffic is low (<= 4 online users by default) and no fresh peer
+    // is waiting, fall back immediately so nobody is left sitting idle
+    // (apart from the unavoidable 1 waiting peer on odd user counts).
+    let pool: string[] = freshCandidates;
+    if (
+      pool.length === 0 &&
+      cooldownCandidates.length > 0 &&
+      this.connected.size < this.cooldownMinOnlineUsers
+    ) {
+      pool = cooldownCandidates;
+    }
+
+    if (pool.length === 0) {
       return null;
     }
 
-    const rawIndex = Math.floor(this.random() * freshCandidates.length);
-    const boundedIndex = Math.min(
-      freshCandidates.length - 1,
-      Math.max(0, rawIndex),
-    );
-    const waitingId = freshCandidates[boundedIndex]!;
+    const rawIndex = Math.floor(this.random() * pool.length);
+    const boundedIndex = Math.min(pool.length - 1, Math.max(0, rawIndex));
+    const waitingId = pool[boundedIndex]!;
     this.waitingQueue.delete(waitingId);
     this.waitingQueue.delete(socketId);
 
