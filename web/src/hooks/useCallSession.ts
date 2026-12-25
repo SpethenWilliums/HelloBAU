@@ -45,7 +45,14 @@ import {
 
 const DEFAULT_RECONNECT_TIMEOUT_MS = 12_000;
 const DEFAULT_ICE_RESTART_DELAY_MS = 1_500;
-const SOCKET_CONNECT_TIMEOUT_MS = 10_000;
+const SOCKET_CONNECT_TIMEOUT_MS = 25_000;
+
+interface PendingRoomSignals {
+  roomId: string;
+  offer: ServerOfferAnswerPayload | null;
+  answer: ServerOfferAnswerPayload | null;
+  iceCandidates: ServerIceCandidatePayload[];
+}
 
 function hasLiveAudioTrack(stream: MediaStream | null): boolean {
   return (
@@ -101,6 +108,8 @@ export function useCallSession(
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const iceRestartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const detachSocketListenersRef = useRef<(() => void) | null>(null);
+  const engineReadyRoomRef = useRef<string | null>(null);
+  const pendingSignalsRef = useRef<PendingRoomSignals | null>(null);
 
   // Keep options fresh inside stable callbacks
   const optionsRef = useRef({
@@ -142,6 +151,8 @@ export function useCallSession(
       hadIceRestartRef.current = false;
       roomIdRef.current = null;
       remoteStreamRef.current = null;
+      engineReadyRoomRef.current = null;
+      pendingSignalsRef.current = null;
 
       engineRef.current?.teardown({ stopLocalStream });
 
@@ -492,6 +503,13 @@ export function useCallSession(
       hadIceRestartRef.current = false;
       wantInQueueRef.current = false;
       roomIdRef.current = payload.roomId;
+      engineReadyRoomRef.current = null;
+      pendingSignalsRef.current = {
+        roomId: payload.roomId,
+        offer: null,
+        answer: null,
+        iceCandidates: [],
+      };
       statusRef.current = "connecting";
       dispatch({ type: "MATCHED", roomId: payload.roomId });
 
@@ -556,6 +574,32 @@ export function useCallSession(
               recoverable: true,
             },
           });
+          return;
+        }
+
+        if (
+          isUnmountedRef.current ||
+          epoch !== sessionEpochRef.current ||
+          roomIdRef.current !== payload.roomId
+        ) {
+          return;
+        }
+
+        // Flush any SDP offer/answer or ICE candidates that arrived while
+        // the microphone stream was still being acquired.
+        engineReadyRoomRef.current = payload.roomId;
+        const pending = pendingSignalsRef.current;
+        pendingSignalsRef.current = null;
+        if (pending && pending.roomId === payload.roomId) {
+          if (pending.offer) {
+            await engine.handleOffer(pending.offer);
+          }
+          if (pending.answer) {
+            await engine.handleAnswer(pending.answer);
+          }
+          for (const ice of pending.iceCandidates) {
+            await engine.handleIceCandidate(ice);
+          }
         }
       })();
     };
@@ -575,16 +619,37 @@ export function useCallSession(
 
     const onWebRTCOffer = (payload: ServerOfferAnswerPayload): void => {
       if (isUnmountedRef.current || payload.roomId !== roomIdRef.current) return;
+      if (engineReadyRoomRef.current !== payload.roomId) {
+        if (pendingSignalsRef.current?.roomId === payload.roomId) {
+          pendingSignalsRef.current.offer = payload;
+        }
+        return;
+      }
       void engineRef.current?.handleOffer(payload);
     };
 
     const onWebRTCAnswer = (payload: ServerOfferAnswerPayload): void => {
       if (isUnmountedRef.current || payload.roomId !== roomIdRef.current) return;
+      if (engineReadyRoomRef.current !== payload.roomId) {
+        if (pendingSignalsRef.current?.roomId === payload.roomId) {
+          pendingSignalsRef.current.answer = payload;
+        }
+        return;
+      }
       void engineRef.current?.handleAnswer(payload);
     };
 
     const onWebRTCIceCandidate = (payload: ServerIceCandidatePayload): void => {
       if (isUnmountedRef.current || payload.roomId !== roomIdRef.current) return;
+      if (engineReadyRoomRef.current !== payload.roomId) {
+        if (
+          pendingSignalsRef.current?.roomId === payload.roomId &&
+          pendingSignalsRef.current.iceCandidates.length < 200
+        ) {
+          pendingSignalsRef.current.iceCandidates.push(payload);
+        }
+        return;
+      }
       void engineRef.current?.handleIceCandidate(payload);
     };
 
@@ -662,13 +727,19 @@ export function useCallSession(
           resolve();
         };
 
+        let attempts = 0;
         const onConnectError = () => {
-          cleanup();
-          reject(
-            new Error(
-              "Unable to reach the signaling server. Check your connection and try again.",
-            ),
-          );
+          attempts += 1;
+          // Allow brief retries (e.g., Render cold start or mobile blip)
+          // before surfacing an error to the user.
+          if (attempts >= 3) {
+            cleanup();
+            reject(
+              new Error(
+                "Unable to reach the signaling server. Check your connection and try again.",
+              ),
+            );
+          }
         };
 
         const cleanup = () => {
@@ -677,8 +748,8 @@ export function useCallSession(
           socket.off("connect_error", onConnectError);
         };
 
-        socket.once("connect", onConnect);
-        socket.once("connect_error", onConnectError);
+        socket.on("connect", onConnect);
+        socket.on("connect_error", onConnectError);
         socket.connect();
       });
     },
@@ -707,11 +778,13 @@ export function useCallSession(
     dispatch({ type: "SET_STATUS", status: "connecting" });
 
     try {
-      // Unlock audio playback directly inside the user gesture.
-      const unlocked = await unlockAudioPlayback(audioElementRef.current);
-      if (unlocked && !isUnmountedRef.current) {
-        dispatch({ type: "SET_AUTOPLAY_BLOCKED", blocked: false });
-      }
+      // Prime audio playback non-blocking inside the user gesture so a stalled
+      // AudioContext.resume() can never block matchmaking.
+      void unlockAudioPlayback(audioElementRef.current).then((unlocked) => {
+        if (unlocked && !isUnmountedRef.current) {
+          dispatch({ type: "SET_AUTOPLAY_BLOCKED", blocked: false });
+        }
+      });
 
       if (isUnmountedRef.current || epoch !== sessionEpochRef.current) return;
 

@@ -78,10 +78,10 @@ export function createSignalingSocket(
     autoConnect: false,
     transports: ["websocket", "polling"],
     reconnection: true,
-    reconnectionAttempts: 8,
+    reconnectionAttempts: 10,
     reconnectionDelay: 1_000,
     reconnectionDelayMax: 8_000,
-    timeout: 10_000,
+    timeout: 20_000,
     ...options,
   });
 }
