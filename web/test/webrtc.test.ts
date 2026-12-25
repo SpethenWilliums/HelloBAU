@@ -7,6 +7,7 @@ import type {
 import {
   AUDIO_CONSTRAINTS,
   DEFAULT_STUN_SERVERS,
+  GOOGLE_FALLBACK_STUN_URLS,
   MediaAccessError,
   WebRTCAudioEngine,
   applyAudioOutputDevice,
@@ -219,7 +220,7 @@ describe("iceConfig.buildIceServerConfig", () => {
     assert.equal(config.iceCandidatePoolSize, 4);
   });
 
-  it("supports custom STUN URLs and optional TURN relay credentials", () => {
+  it("supports custom STUN URLs, keeps Google STUN as fallback, and adds optional TURN", () => {
     const config = buildIceServerConfig({
       stunUrls: "stun:custom.stun:3478, stun:backup.stun:3478",
       turnUrls: "turn:turn.example.com:3478,turns:turn.example.com:5349",
@@ -227,14 +228,31 @@ describe("iceConfig.buildIceServerConfig", () => {
       turnCredential: "bau-secret",
     });
 
-    assert.equal(config.iceServers?.length, 2);
+    assert.equal(config.iceServers?.length, 3);
     assert.deepEqual(config.iceServers?.[0], {
       urls: ["stun:custom.stun:3478", "stun:backup.stun:3478"],
     });
     assert.deepEqual(config.iceServers?.[1], {
+      urls: [...GOOGLE_FALLBACK_STUN_URLS],
+    });
+    assert.deepEqual(config.iceServers?.[2], {
       urls: ["turn:turn.example.com:3478", "turns:turn.example.com:5349"],
       username: "bau-user",
       credential: "bau-secret",
+    });
+  });
+
+  it("deduplicates Google STUN fallback when already provided in custom STUN URLs", () => {
+    const config = buildIceServerConfig({
+      stunUrls: "stun:stun.l.google.com:19302,stun:custom.stun:3478",
+    });
+
+    assert.equal(config.iceServers?.length, 2);
+    assert.deepEqual(config.iceServers?.[1], {
+      urls: [
+        "stun:stun1.l.google.com:19302",
+        "stun:stun2.l.google.com:19302",
+      ],
     });
   });
 

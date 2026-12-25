@@ -1,6 +1,7 @@
 export { WebRTCAudioEngine } from "./engine";
 export {
   DEFAULT_STUN_SERVERS,
+  GOOGLE_FALLBACK_STUN_URLS,
   buildIceServerConfig,
   readNextPublicIceEnv,
   type IceEnvInput,

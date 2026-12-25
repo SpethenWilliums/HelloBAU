@@ -4,9 +4,15 @@
  * and supports optional TURN relay credentials via NEXT_PUBLIC_* variables.
  */
 
+export const GOOGLE_FALLBACK_STUN_URLS: readonly string[] = [
+  "stun:stun.l.google.com:19302",
+  "stun:stun1.l.google.com:19302",
+  "stun:stun2.l.google.com:19302",
+];
+
 export const DEFAULT_STUN_SERVERS: readonly RTCIceServer[] = [
   {
-    urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"],
+    urls: [...GOOGLE_FALLBACK_STUN_URLS],
   },
   {
     urls: "stun:stun.cloudflare.com:3478",
@@ -89,6 +95,15 @@ export function buildIceServerConfig(
       urls:
         parsedStunUrls.length === 1 ? parsedStunUrls[0]! : parsedStunUrls,
     });
+
+    // Always keep Google's public STUN servers as a fallback if not already listed.
+    const existingStun = new Set(parsedStunUrls.map((u) => u.toLowerCase()));
+    const fallbackUrls = GOOGLE_FALLBACK_STUN_URLS.filter(
+      (u) => !existingStun.has(u.toLowerCase()),
+    );
+    if (fallbackUrls.length > 0) {
+      iceServers.push({ urls: fallbackUrls });
+    }
   } else {
     for (const server of DEFAULT_STUN_SERVERS) {
       iceServers.push({
