@@ -1,5 +1,6 @@
 import type { RefCallback } from "react";
 import type { PartnerLeaveReason } from "../signaling/types";
+import type { ChatMessage } from "../webrtc/chat";
 import type {
   ConnectionSnapshot,
   EncryptionState,
@@ -44,6 +45,9 @@ export interface CallSessionState {
   readonly audioOutputDeviceId: string | null;
   readonly canSelectAudioOutput: boolean;
   readonly isAutoplayBlocked: boolean;
+  readonly isDataChannelOpen: boolean;
+  readonly messages: readonly ChatMessage[];
+  readonly isPartnerTyping: boolean;
   readonly isSocketConnected: boolean;
   readonly isBusy: boolean;
   readonly error: CallError | null;
@@ -59,6 +63,8 @@ export interface CallSessionActions {
   toggleSpeakerMute: () => boolean;
   setSpeakerMuted: (muted: boolean) => boolean;
   setAudioOutputDevice: (deviceId: string) => Promise<SinkIdResult>;
+  sendChatMessage: (text: string) => boolean;
+  setTyping: (isTyping: boolean) => void;
   unlockAudio: () => Promise<boolean>;
   clearError: () => void;
   audioRef: RefCallback<HTMLAudioElement>;
@@ -108,6 +114,9 @@ export type CallSessionAction =
     }
   | { readonly type: "SET_AUDIO_OUTPUT_DEVICE"; readonly deviceId: string | null }
   | { readonly type: "SET_AUTOPLAY_BLOCKED"; readonly blocked: boolean }
+  | { readonly type: "ADD_CHAT_MESSAGE"; readonly message: ChatMessage }
+  | { readonly type: "SET_PARTNER_TYPING"; readonly isTyping: boolean }
+  | { readonly type: "CLEAR_CHAT" }
   | { readonly type: "SET_BUSY"; readonly isBusy: boolean }
   | { readonly type: "SET_ERROR"; readonly error: CallError }
   | { readonly type: "CLEAR_ERROR" }

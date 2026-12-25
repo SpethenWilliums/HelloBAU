@@ -5,6 +5,13 @@ import type {
   ServerOfferAnswerPayload,
   SessionDescriptionPayload,
 } from "../signaling/types";
+import {
+  CHAT_DATA_CHANNEL_LABEL,
+  createOutgoingChatMessage,
+  parseDataChannelPayload,
+  type ChatMessage,
+  type DataChannelWirePayload,
+} from "./chat";
 import { buildIceServerConfig } from "./iceConfig";
 import {
   MediaAccessError,
@@ -142,6 +149,7 @@ export class WebRTCAudioEngine {
 
   private pc: RTCPeerConnection | null = null;
   private dtlsTransport: RTCDtlsTransport | null = null;
+  private dataChannel: RTCDataChannel | null = null;
   private localStream: MediaStream | null = null;
   private remoteStream: MediaStream | null = null;
   private audioElement: AudioSinkElement | null = null;
@@ -166,8 +174,9 @@ export class WebRTCAudioEngine {
   private audioOutputDeviceId: string | null = null;
   private isDisposed = false;
 
-  // Listener cleanup callbacks for the active RTCPeerConnection & DTLS transport
+  // Listener cleanup callbacks for the active RTCPeerConnection, DTLS & DataChannel
   private removePcListeners: Array<() => void> = [];
+  private removeDcListeners: Array<() => void> = [];
   private removeDtlsListener: (() => void) | null = null;
 
   constructor(options: WebRTCAudioEngineOptions) {
@@ -204,6 +213,7 @@ export class WebRTCAudioEngine {
       audioOutputDeviceId: this.audioOutputDeviceId,
       hasLocalTrack,
       hasRemoteTrack,
+      isDataChannelOpen: this.dataChannel?.readyState === "open",
       isDisposed: this.isDisposed,
     };
   }
@@ -291,10 +301,15 @@ export class WebRTCAudioEngine {
     this.syncDtlsTransportListener(pc);
     this.emitStateChange();
 
-    // Deterministic start: initiator creates the initial offer immediately.
-    // Responder waits for the offer, avoiding unnecessary startup glare while
-    // still keeping full Perfect Negotiation handling for any renegotiation.
+    // Deterministic start: initiator creates the DataChannel BEFORE creating
+    // the initial offer so SCTP is negotiated in the first SDP handshake.
     if (this.role === "initiator") {
+      if (typeof pc.createDataChannel === "function") {
+        const dc = pc.createDataChannel(CHAT_DATA_CHANNEL_LABEL, {
+          ordered: true,
+        });
+        this.attachDataChannel(dc, token);
+      }
       await this.createAndSendOffer(pc, token, false);
     }
 
@@ -546,6 +561,45 @@ export class WebRTCAudioEngine {
   }
 
   /**
+   * Sends a direct P2P chat message over the encrypted RTCDataChannel.
+   * Returns the normalized outgoing message, or `null` if the channel is not
+   * open or the text is empty.
+   */
+  sendChatMessage(rawText: string): ChatMessage | null {
+    if (this.isDisposed || this.dataChannel?.readyState !== "open") {
+      return null;
+    }
+
+    const outgoing = createOutgoingChatMessage(rawText);
+    if (!outgoing) {
+      return null;
+    }
+
+    try {
+      this.dataChannel.send(JSON.stringify(outgoing.wire));
+      return outgoing.message;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Sends an ephemeral typing indicator over the RTCDataChannel.
+   */
+  sendTypingStatus(isTyping: boolean): void {
+    if (this.isDisposed || this.dataChannel?.readyState !== "open") {
+      return;
+    }
+
+    const wire: DataChannelWirePayload = { type: "typing", isTyping };
+    try {
+      this.dataChannel.send(JSON.stringify(wire));
+    } catch {
+      // Typing status is best-effort and must never interrupt the call.
+    }
+  }
+
+  /**
    * Thoroughly cleans up the current call session: removes all listeners,
    * clears queued ICE candidates, closes RTCPeerConnection, detaches remote
    * media from the audio element, and stops remote tracks.
@@ -564,6 +618,7 @@ export class WebRTCAudioEngine {
     this.hasRemoteDescription = false;
     this.pendingIceCandidates = [];
 
+    this.detachDataChannel();
     this.detachDtlsTransportListener();
     this.detachPeerConnectionListeners();
 
@@ -758,6 +813,13 @@ export class WebRTCAudioEngine {
       this.emitStateChange();
     };
 
+    const onDataChannel = (event: RTCDataChannelEvent): void => {
+      if (isStale()) return;
+      if (event.channel && event.channel.label === CHAT_DATA_CHANNEL_LABEL) {
+        this.attachDataChannel(event.channel, token);
+      }
+    };
+
     pc.addEventListener("icecandidate", onIceCandidate);
     pc.addEventListener("track", onTrack);
     pc.addEventListener("negotiationneeded", onNegotiationNeeded);
@@ -765,6 +827,7 @@ export class WebRTCAudioEngine {
     pc.addEventListener("iceconnectionstatechange", onIceConnectionStateChange);
     pc.addEventListener("icegatheringstatechange", onIceGatheringStateChange);
     pc.addEventListener("signalingstatechange", onSignalingStateChange);
+    pc.addEventListener("datachannel", onDataChannel);
 
     this.removePcListeners = [
       () => pc.removeEventListener("icecandidate", onIceCandidate),
@@ -782,7 +845,74 @@ export class WebRTCAudioEngine {
           onIceGatheringStateChange,
         ),
       () => pc.removeEventListener("signalingstatechange", onSignalingStateChange),
+      () => pc.removeEventListener("datachannel", onDataChannel),
     ];
+  }
+
+  private attachDataChannel(channel: RTCDataChannel, token: number): void {
+    this.detachDataChannel();
+    this.dataChannel = channel;
+
+    const isStale = () => token !== this.sessionToken || this.isDisposed;
+
+    const onOpen = (): void => {
+      if (isStale()) return;
+      this.emitStateChange();
+    };
+
+    const onClose = (): void => {
+      if (isStale()) return;
+      this.callbacks.onPartnerTyping?.(false);
+      this.emitStateChange();
+    };
+
+    const onMessage = (event: MessageEvent): void => {
+      if (isStale()) return;
+      const payload = parseDataChannelPayload(event.data);
+      if (!payload) return;
+
+      if (payload.type === "typing") {
+        this.callbacks.onPartnerTyping?.(payload.isTyping);
+        return;
+      }
+
+      this.callbacks.onPartnerTyping?.(false);
+      this.callbacks.onChatMessage?.({
+        id: payload.id,
+        sender: "partner",
+        text: payload.text,
+        sentAt: payload.sentAt,
+      });
+    };
+
+    channel.addEventListener("open", onOpen);
+    channel.addEventListener("close", onClose);
+    channel.addEventListener("error", onClose);
+    channel.addEventListener("message", onMessage);
+
+    this.removeDcListeners = [
+      () => channel.removeEventListener("open", onOpen),
+      () => channel.removeEventListener("close", onClose),
+      () => channel.removeEventListener("error", onClose),
+      () => channel.removeEventListener("message", onMessage),
+    ];
+  }
+
+  private detachDataChannel(): void {
+    for (const remove of this.removeDcListeners) {
+      remove();
+    }
+    this.removeDcListeners = [];
+
+    if (this.dataChannel) {
+      const channel = this.dataChannel;
+      this.dataChannel = null;
+      try {
+        channel.close();
+      } catch {
+        // Closing an already closed DataChannel must never throw.
+      }
+    }
   }
 
   private detachPeerConnectionListeners(): void {

@@ -1,3 +1,4 @@
+import { MAX_CHAT_MESSAGES } from "../webrtc/chat";
 import type {
   CallSessionAction,
   CallSessionState,
@@ -19,6 +20,9 @@ export const INITIAL_CALL_SESSION_STATE: CallSessionState = {
   audioOutputDeviceId: null,
   canSelectAudioOutput: false,
   isAutoplayBlocked: false,
+  isDataChannelOpen: false,
+  messages: [],
+  isPartnerTyping: false,
   isSocketConnected: false,
   isBusy: false,
   error: null,
@@ -92,6 +96,9 @@ export function callSessionReducer(
         roomId: action.roomId,
         partnerLeaveReason: null,
         isAutoplayBlocked: false,
+        isDataChannelOpen: false,
+        messages: [],
+        isPartnerTyping: false,
         error: null,
       };
 
@@ -120,6 +127,9 @@ export function callSessionReducer(
         iceConnectionState: "closed",
         iceGatheringState: "complete",
         isAutoplayBlocked: false,
+        isDataChannelOpen: false,
+        messages: [],
+        isPartnerTyping: false,
         isBusy: false,
         error: action.error ?? null,
       };
@@ -134,6 +144,7 @@ export function callSessionReducer(
         isMicMuted: action.snapshot.isMicMuted,
         isSpeakerMuted: action.snapshot.isSpeakerMuted,
         audioOutputDeviceId: action.snapshot.audioOutputDeviceId,
+        isDataChannelOpen: action.snapshot.isDataChannelOpen,
       };
 
     case "SET_MIC_MUTED":
@@ -164,6 +175,33 @@ export function callSessionReducer(
       return {
         ...state,
         isAutoplayBlocked: action.blocked,
+      };
+
+    case "ADD_CHAT_MESSAGE": {
+      const next = [...state.messages, action.message];
+      return {
+        ...state,
+        messages:
+          next.length > MAX_CHAT_MESSAGES
+            ? next.slice(next.length - MAX_CHAT_MESSAGES)
+            : next,
+        isPartnerTyping:
+          action.message.sender === "partner" ? false : state.isPartnerTyping,
+      };
+    }
+
+    case "SET_PARTNER_TYPING":
+      return {
+        ...state,
+        isPartnerTyping: action.isTyping,
+      };
+
+    case "CLEAR_CHAT":
+      return {
+        ...state,
+        messages: [],
+        isPartnerTyping: false,
+        isDataChannelOpen: false,
       };
 
     case "SET_BUSY":
@@ -197,6 +235,9 @@ export function callSessionReducer(
         iceConnectionState: "closed",
         iceGatheringState: "complete",
         isAutoplayBlocked: false,
+        isDataChannelOpen: false,
+        messages: [],
+        isPartnerTyping: false,
         isBusy: false,
         error: action.error ?? null,
       };

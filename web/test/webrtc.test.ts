@@ -8,15 +8,18 @@ import {
   AUDIO_CONSTRAINTS,
   DEFAULT_STUN_SERVERS,
   GOOGLE_FALLBACK_STUN_URLS,
+  MAX_CHAT_MESSAGE_LENGTH,
   MediaAccessError,
   WebRTCAudioEngine,
   applyAudioOutputDevice,
   buildIceServerConfig,
   categorizeMediaError,
   listAudioOutputDevices,
+  parseDataChannelPayload,
   requestMicrophoneStream,
   supportsSetSinkId,
   type AudioSinkElement,
+  type ChatMessage,
   type ConnectionSnapshot,
   type MediaDevicesLike,
   type WebRTCEngineError,
@@ -627,5 +630,123 @@ describe("WebRTCAudioEngine", () => {
     assert.equal(pcs[1]!.closed, true);
     assert.equal(secondTrack.readyState, "ended");
     assert.equal(engine.getSnapshot().isDisposed, true);
+  });
+
+  it("validates chat payloads and relays P2P messages/typing over RTCDataChannel", async () => {
+    assert.equal(parseDataChannelPayload("not json"), null);
+    assert.equal(parseDataChannelPayload(JSON.stringify({ type: "chat", id: "1", text: "   " })), null);
+    assert.deepEqual(
+      parseDataChannelPayload(JSON.stringify({ type: "typing", isTyping: true })),
+      { type: "typing", isTyping: true },
+    );
+
+    const overlong = "a".repeat(MAX_CHAT_MESSAGE_LENGTH + 50);
+    const parsedLong = parseDataChannelPayload(
+      JSON.stringify({ type: "chat", id: "long", text: overlong, sentAt: 123 }),
+    );
+    assert.equal(parsedLong?.type, "chat");
+    if (parsedLong?.type === "chat") {
+      assert.equal(parsedLong.text.length, MAX_CHAT_MESSAGE_LENGTH);
+    }
+
+    const received: ChatMessage[] = [];
+    const typingStates: boolean[] = [];
+    const dcListeners = new Map<string, Set<Listener>>();
+    const sentPayloads: string[] = [];
+    let dcClosed = false;
+
+    const fakeChannel = {
+      label: "chat",
+      readyState: "connecting" as RTCDataChannelState,
+      addEventListener: (type: string, listener: Listener) => {
+        let set = dcListeners.get(type);
+        if (!set) {
+          set = new Set();
+          dcListeners.set(type, set);
+        }
+        set.add(listener);
+      },
+      removeEventListener: (type: string, listener: Listener) => {
+        dcListeners.get(type)?.delete(listener);
+      },
+      send: (data: string) => {
+        sentPayloads.push(data);
+      },
+      close: () => {
+        dcClosed = true;
+        fakeChannel.readyState = "closed";
+      },
+      emit: (type: string, event: unknown = {}) => {
+        for (const listener of dcListeners.get(type) ?? []) {
+          listener(event);
+        }
+      },
+    };
+
+    const pcRef: { current: (FakePeerConnection & { createDataChannel?: (label: string) => unknown }) | null } = {
+      current: null,
+    };
+
+    const engine = new WebRTCAudioEngine({
+      signaling: {
+        sendOffer: () => {},
+        sendAnswer: () => {},
+        sendIceCandidate: () => {},
+      },
+      callbacks: {
+        onChatMessage: (m) => received.push(m),
+        onPartnerTyping: (t) => typingStates.push(t),
+      },
+      createPeerConnection: () => {
+        const pc = new FakePeerConnection() as FakePeerConnection & {
+          createDataChannel: (label: string) => unknown;
+        };
+        pc.createDataChannel = () => fakeChannel;
+        pcRef.current = pc;
+        return pc as unknown as RTCPeerConnection;
+      },
+    });
+
+    await engine.startSession({
+      roomId: "chat-room",
+      role: "initiator",
+      polite: false,
+      localStream: new FakeMediaStream([new FakeTrack()]) as unknown as MediaStream,
+    });
+
+    // Channel not yet open -> send returns null safely.
+    assert.equal(engine.sendChatMessage("hi"), null);
+
+    fakeChannel.readyState = "open";
+    fakeChannel.emit("open");
+    assert.equal(engine.getSnapshot().isDataChannelOpen, true);
+
+    const outgoing = engine.sendChatMessage("  Hello BAU!  ");
+    assert.ok(outgoing);
+    assert.equal(outgoing.text, "Hello BAU!");
+    assert.equal(outgoing.sender, "me");
+    assert.equal(sentPayloads.length, 1);
+
+    engine.sendTypingStatus(true);
+    assert.equal(sentPayloads.length, 2);
+
+    fakeChannel.emit("message", {
+      data: JSON.stringify({ type: "typing", isTyping: true }),
+    });
+    fakeChannel.emit("message", {
+      data: JSON.stringify({ type: "chat", id: "p1", text: "Hey there!", sentAt: 500 }),
+    });
+    assert.deepEqual(typingStates, [true, false]);
+    assert.equal(received.length, 1);
+    assert.equal(received[0]?.text, "Hey there!");
+    assert.equal(received[0]?.sender, "partner");
+
+    engine.teardown();
+    assert.equal(dcClosed, true);
+    assert.equal(engine.getSnapshot().isDataChannelOpen, false);
+    assert.equal(
+      [...dcListeners.values()].reduce((acc, set) => acc + set.size, 0),
+      0,
+    );
   });
 });

@@ -1,3 +1,14 @@
+export {
+  CHAT_DATA_CHANNEL_LABEL,
+  MAX_CHAT_MESSAGE_LENGTH,
+  MAX_CHAT_MESSAGES,
+  MAX_CHAT_WIRE_LENGTH,
+  createOutgoingChatMessage,
+  normalizeChatText,
+  parseDataChannelPayload,
+  type ChatMessage,
+  type DataChannelWirePayload,
+} from "./chat";
 export { WebRTCAudioEngine } from "./engine";
 export {
   DEFAULT_STUN_SERVERS,

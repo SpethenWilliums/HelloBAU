@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useCallSession } from "@/hooks/useCallSession";
 import { CallControls } from "./CallControls";
 import { CallStage } from "./CallStage";
+import { ChatPanel } from "./ChatPanel";
 import { QuickGuideModal } from "./QuickGuideModal";
 import { StatusBar } from "./StatusBar";
 
@@ -16,6 +17,49 @@ export function HelloBauApp() {
   });
 
   const [isGuideOpen, setIsGuideOpen] = useState(false);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [hasUnreadChat, setHasUnreadChat] = useState(false);
+  const lastSeenMessageIdRef = useRef<string | null>(null);
+
+  const canChat =
+    session.isDataChannelOpen ||
+    session.status === "in_call" ||
+    session.status === "reconnecting";
+
+  // Auto-close chat panel and clear unread badge when leaving a call.
+  useEffect(() => {
+    if (!canChat && session.status !== "connecting") {
+      setIsChatOpen(false);
+      setHasUnreadChat(false);
+      lastSeenMessageIdRef.current = null;
+    }
+  }, [canChat, session.status]);
+
+  // Show unread dot when a partner message arrives while the chat panel is closed.
+  useEffect(() => {
+    const latest = session.messages.at(-1);
+    if (!latest) {
+      setHasUnreadChat(false);
+      lastSeenMessageIdRef.current = null;
+      return;
+    }
+    if (latest.id !== lastSeenMessageIdRef.current) {
+      lastSeenMessageIdRef.current = latest.id;
+      if (latest.sender === "partner" && !isChatOpen) {
+        setHasUnreadChat(true);
+      }
+    }
+  }, [session.messages, isChatOpen]);
+
+  const handleToggleChat = (): void => {
+    setIsChatOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setHasUnreadChat(false);
+      }
+      return next;
+    });
+  };
 
   // Show the bilingual Quick Guide once per fresh session (sessionStorage only;
   // no cookies, no persistent disk tracking).
@@ -82,6 +126,9 @@ export function HelloBauApp() {
           isMicMuted={session.isMicMuted}
           isSpeakerMuted={session.isSpeakerMuted}
           isBusy={session.isBusy}
+          isChatOpen={isChatOpen}
+          hasUnreadChat={hasUnreadChat}
+          canChat={canChat}
           onStart={() => {
             void session.start();
           }}
@@ -98,12 +145,24 @@ export function HelloBauApp() {
           onToggleSpeaker={() => {
             session.toggleSpeakerMute();
           }}
+          onToggleChat={handleToggleChat}
         />
 
         <p className="text-[11px] tracking-wide text-slate-500">
           Created by <span className="text-slate-400">Imran &amp; Arefin</span>
         </p>
       </footer>
+
+      {/* Ephemeral P2P encrypted chat panel */}
+      <ChatPanel
+        isOpen={isChatOpen}
+        isChannelOpen={session.isDataChannelOpen}
+        messages={session.messages}
+        isPartnerTyping={session.isPartnerTyping}
+        onSend={session.sendChatMessage}
+        onTyping={session.setTyping}
+        onClose={() => setIsChatOpen(false)}
+      />
 
       {/* Bilingual Quick Guide modal (Bengali + English) */}
       <QuickGuideModal isOpen={isGuideOpen} onClose={handleCloseGuide} />

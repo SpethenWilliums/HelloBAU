@@ -91,12 +91,24 @@ describe("callSessionReducer", () => {
         audioOutputDeviceId: "spk-1",
         hasLocalTrack: true,
         hasRemoteTrack: true,
+        isDataChannelOpen: true,
         isDisposed: false,
       },
     });
     assert.equal(state.encryptionState, "encrypted");
     assert.equal(state.isMicMuted, true);
     assert.equal(state.audioOutputDeviceId, "spk-1");
+    assert.equal(state.isDataChannelOpen, true);
+
+    state = callSessionReducer(state, { type: "SET_PARTNER_TYPING", isTyping: true });
+    assert.equal(state.isPartnerTyping, true);
+
+    state = callSessionReducer(state, {
+      type: "ADD_CHAT_MESSAGE",
+      message: { id: "m1", sender: "partner", text: "Hello!", sentAt: 100 },
+    });
+    assert.equal(state.messages.length, 1);
+    assert.equal(state.isPartnerTyping, false);
 
     state = callSessionReducer(state, { type: "CALL_CONNECTED" });
     assert.equal(state.status, "in_call");
@@ -110,6 +122,8 @@ describe("callSessionReducer", () => {
     assert.equal(state.partnerLeaveReason, "next");
     assert.equal(state.encryptionState, "inactive");
     assert.equal(state.connectionState, "closed");
+    assert.equal(state.isDataChannelOpen, false);
+    assert.equal(state.messages.length, 0);
     assert.equal(state.onlineCount, 14);
 
     state = callSessionReducer(state, { type: "RESET_TO_IDLE" });

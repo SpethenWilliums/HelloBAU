@@ -107,6 +107,7 @@ export function useCallSession(
   const hadIceRestartRef = useRef<boolean>(false);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const iceRestartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const detachSocketListenersRef = useRef<(() => void) | null>(null);
   const engineReadyRoomRef = useRef<string | null>(null);
   const pendingSignalsRef = useRef<PendingRoomSignals | null>(null);
@@ -135,6 +136,10 @@ export function useCallSession(
     if (reconnectTimerRef.current !== null) {
       clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
+    }
+    if (typingTimeoutRef.current !== null) {
+      clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = null;
     }
   }, []);
 
@@ -367,6 +372,30 @@ export function useCallSession(
         onAutoplayBlocked: (blocked) => {
           if (!isUnmountedRef.current) {
             dispatch({ type: "SET_AUTOPLAY_BLOCKED", blocked });
+          }
+        },
+        onChatMessage: (message) => {
+          if (isUnmountedRef.current) return;
+          if (typingTimeoutRef.current !== null) {
+            clearTimeout(typingTimeoutRef.current);
+            typingTimeoutRef.current = null;
+          }
+          dispatch({ type: "ADD_CHAT_MESSAGE", message });
+        },
+        onPartnerTyping: (isTyping) => {
+          if (isUnmountedRef.current) return;
+          if (typingTimeoutRef.current !== null) {
+            clearTimeout(typingTimeoutRef.current);
+            typingTimeoutRef.current = null;
+          }
+          dispatch({ type: "SET_PARTNER_TYPING", isTyping });
+          if (isTyping) {
+            typingTimeoutRef.current = setTimeout(() => {
+              typingTimeoutRef.current = null;
+              if (!isUnmountedRef.current) {
+                dispatch({ type: "SET_PARTNER_TYPING", isTyping: false });
+              }
+            }, 3_500);
           }
         },
         onError: handleEngineError,
@@ -883,6 +912,7 @@ export function useCallSession(
       // Tear down the active peer connection & remote stream while keeping
       // the user's mic stream warm for immediate re-matching.
       resetCallResources(false);
+      dispatch({ type: "CLEAR_CHAT" });
       wantInQueueRef.current = true;
 
       const socket = socketRef.current;
@@ -986,6 +1016,26 @@ export function useCallSession(
     },
     [ensureEngine],
   );
+
+  const sendChatMessage = useCallback((text: string): boolean => {
+    if (isUnmountedRef.current || !engineRef.current) {
+      return false;
+    }
+    const sent = engineRef.current.sendChatMessage(text);
+    if (!sent) {
+      return false;
+    }
+    dispatch({ type: "ADD_CHAT_MESSAGE", message: sent });
+    engineRef.current.sendTypingStatus(false);
+    return true;
+  }, []);
+
+  const setTyping = useCallback((isTyping: boolean): void => {
+    if (isUnmountedRef.current || !engineRef.current) {
+      return;
+    }
+    engineRef.current.sendTypingStatus(isTyping);
+  }, []);
 
   const unlockAudio = useCallback(async (): Promise<boolean> => {
     const unlocked = await unlockAudioPlayback(audioElementRef.current);
@@ -1170,6 +1220,8 @@ export function useCallSession(
     toggleSpeakerMute,
     setSpeakerMuted,
     setAudioOutputDevice,
+    sendChatMessage,
+    setTyping,
     unlockAudio,
     clearError,
     audioRef,

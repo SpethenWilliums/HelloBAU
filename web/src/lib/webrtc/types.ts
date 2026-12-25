@@ -1,3 +1,4 @@
+import type { ChatMessage } from "./chat";
 import type {
   ClientIceCandidatePayload,
   ClientOfferAnswerPayload,
@@ -43,6 +44,7 @@ export interface ConnectionSnapshot {
   readonly audioOutputDeviceId: string | null;
   readonly hasLocalTrack: boolean;
   readonly hasRemoteTrack: boolean;
+  readonly isDataChannelOpen: boolean;
   readonly isDisposed: boolean;
 }
 
@@ -81,6 +83,8 @@ export interface WebRTCEngineCallbacks {
   onStateChange?: ((snapshot: ConnectionSnapshot) => void) | undefined;
   onRemoteStream?: ((stream: MediaStream | null) => void) | undefined;
   onAutoplayBlocked?: ((blocked: boolean) => void) | undefined;
+  onChatMessage?: ((message: ChatMessage) => void) | undefined;
+  onPartnerTyping?: ((isTyping: boolean) => void) | undefined;
   onError?: ((error: WebRTCEngineError) => void) | undefined;
 }
 
