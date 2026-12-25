@@ -12,6 +12,7 @@ const GUIDE_SEEN_SESSION_KEY = "hello_bau_guide_seen";
 export function HelloBauApp() {
   const session = useCallSession({
     autoConnectForOnlineCount: true,
+    requestMicOnMount: true,
   });
 
   const [isGuideOpen, setIsGuideOpen] = useState(false);

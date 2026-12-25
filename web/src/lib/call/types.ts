@@ -74,6 +74,11 @@ export interface UseCallSessionOptions {
    * before the user taps Start. Defaults to false for strict zero-connection idle privacy.
    */
   readonly autoConnectForOnlineCount?: boolean | undefined;
+  /**
+   * When true, requests microphone permission immediately when the app mounts
+   * instead of waiting for the user to tap Start.
+   */
+  readonly requestMicOnMount?: boolean | undefined;
   /** Max time to stay in `reconnecting` before falling back cleanly. */
   readonly reconnectTimeoutMs?: number | undefined;
   /** Brief grace period on WebRTC `disconnected` before triggering ICE restart. */

@@ -69,6 +69,7 @@ export function useCallSession(
   const {
     signalingUrl,
     autoConnectForOnlineCount = false,
+    requestMicOnMount = false,
     reconnectTimeoutMs = DEFAULT_RECONNECT_TIMEOUT_MS,
     iceRestartDelayMs = DEFAULT_ICE_RESTART_DELAY_MS,
   } = options;
@@ -1030,6 +1031,28 @@ export function useCallSession(
       }
     }
 
+    if (requestMicOnMount) {
+      const epoch = sessionEpochRef.current;
+      void ensureLocalStream(epoch).catch((error) => {
+        if (isUnmountedRef.current || epoch !== sessionEpochRef.current) {
+          return;
+        }
+        const mediaError =
+          error instanceof MediaAccessError
+            ? error.categorized
+            : categorizeMediaError(error);
+        dispatch({
+          type: "SET_ERROR",
+          error: {
+            code: "MIC_ERROR",
+            message: mediaError.message,
+            mediaCategory: mediaError.category,
+            recoverable: true,
+          },
+        });
+      });
+    }
+
     return () => {
       isUnmountedRef.current = true;
       sessionEpochRef.current += 1;
@@ -1057,8 +1080,10 @@ export function useCallSession(
   }, [
     autoConnectForOnlineCount,
     clearRecoveryTimers,
+    ensureLocalStream,
     ensureSocket,
     releaseLocalStream,
+    requestMicOnMount,
   ]);
 
   return {
