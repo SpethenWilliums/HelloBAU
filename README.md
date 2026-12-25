@@ -66,7 +66,20 @@ npm run dev                  # http://localhost:3000
 **Netlify settings:**
 - **Base directory:** `web`
 - **Build command:** `npm run build`
+- **Publish directory:** `out` (static export enabled via `output: "export"`)
 - **Important:** Make sure `CORS_ORIGINS` on Render/Railway includes your exact Netlify production URL (e.g., `https://your-site.netlify.app`, no trailing slash needed) and any custom domain, comma-separated.
+
+### GitHub Pages (Static Frontend)
+
+A ready-to-use GitHub Actions workflow is included at `.github/workflows/deploy-pages.yml`. Because GitHub Pages only hosts static files, keep `signaling-server/` deployed separately on Render/Railway.
+
+1. Go to **GitHub repo → Settings → Pages → Build and deployment → Source** and select **GitHub Actions**.
+2. Go to **Settings → Secrets and variables → Actions → Variables** and add:
+   - `NEXT_PUBLIC_SIGNALING_URL` = your Render/Railway signaling server URL (e.g., `https://hellobau-signal.onrender.com`)
+   - *(Optional)* `NEXT_PUBLIC_STUN_URLS`, `NEXT_PUBLIC_TURN_URLS`
+   - *(Optional Secrets)* `NEXT_PUBLIC_TURN_USERNAME`, `NEXT_PUBLIC_TURN_CREDENTIAL`
+3. On Render/Railway, add your GitHub Pages origin to `CORS_ORIGINS` (e.g., `https://spethenwilliums.github.io` — origin only, no `/HelloBAU` path).
+4. Push to `main` (or trigger **Actions → Deploy web app to GitHub Pages → Run workflow**).
 
 ## Verification Scripts
 
